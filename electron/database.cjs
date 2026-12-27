@@ -26,6 +26,7 @@ class PortfolioDatabase {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('foreign_keys = ON')
     this.migrate()
+    this.recordValues()
     if (this.db.prepare('SELECT value FROM meta WHERE key = ?').get('initialized') === undefined) this.reset(true)
   }
 
@@ -33,6 +34,10 @@ class PortfolioDatabase {
     this.db.exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS assets (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL, institution TEXT NOT NULL DEFAULT '', quantity REAL NOT NULL, unit_price REAL NOT NULL, currency TEXT NOT NULL, expected_return REAL NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'manual', notes TEXT NOT NULL DEFAULT '', icon TEXT NOT NULL DEFAULT 'cash', updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS liabilities (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, institution TEXT NOT NULL DEFAULT '', principal REAL NOT NULL, balance REAL NOT NULL, interest_rate REAL NOT NULL DEFAULT 0, monthly_payment REAL NOT NULL DEFAULT 0, next_payment_date TEXT NOT NULL DEFAULT '', end_date TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '');
+      CREATE TABLE IF NOT EXISTS asset_values (
+        id INTEGER PRIMARY KEY, asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        recorded TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, byn REAL NOT NULL);
+      CREATE INDEX IF NOT EXISTS asset_values_lookup ON asset_values(asset_id,id);
       CREATE TABLE IF NOT EXISTS snapshots (date TEXT PRIMARY KEY, assets REAL NOT NULL, liabilities REAL NOT NULL, net_worth REAL NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS rates (code TEXT PRIMARY KEY, rate REAL NOT NULL, scale INTEGER NOT NULL, rate_date TEXT NOT NULL, fetched_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS crypto_rates (id TEXT PRIMARY KEY, price_usd REAL NOT NULL, updated_at TEXT NOT NULL);`)
@@ -59,7 +64,8 @@ class PortfolioDatabase {
     loan.run('Ипотека', 'Беларусбанк', 132000, 68400, 9.5, 1240, '2026-10-28', '2032-06-01', '')
     loan.run('Кредитная карта', 'Белинвестбанк', 10000, 6800, 14.9, 850, '2026-10-30', '2027-08-01', '')
     const history = [302100,308400,312900,316200,323800,329500,337100,341800,348600,356900,365300]
-    history.forEach((value, index) => this.db.prepare('INSERT INTO snapshots VALUES (?,?,?,?,?)').run(new Date(Date.UTC(2025, 10 + index, 1)).toISOString().slice(0, 10), value + 70000, 70000, value, now()))
+    const reference = new Date()
+    history.forEach((value, index) => this.db.prepare('INSERT INTO snapshots VALUES (?,?,?,?,?)').run(new Date(Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth() - history.length + index, 1)).toISOString().slice(0, 10), value + 70000, 70000, value, now()))
     this.db.prepare("UPDATE meta SET value='true' WHERE key='demo_mode'").run()
   }
 
@@ -106,16 +112,65 @@ class PortfolioDatabase {
     return { assets: assetsTotal, liabilities: debt, netWorth: assetsTotal - debt, liquid, foreignShare: assetsTotal ? foreign / assetsTotal * 100 : 0, debtShare: assetsTotal ? debt / assetsTotal * 100 : 0 }
   }
 
+  recordValues() {
+    const rates = this.rates()
+    const latest = this.db.prepare('SELECT * FROM asset_values WHERE asset_id=? ORDER BY id DESC LIMIT 1')
+    const insert = this.db.prepare('INSERT INTO asset_values (asset_id,recorded,amount,currency,byn) VALUES (?,?,?,?,?)')
+    const timestamp = now()
+    this.db.transaction(() => {
+      for (const asset of this.db.prepare('SELECT id,quantity,unit_price,currency FROM assets').all()) {
+        const last = latest.get(asset.id)
+        const amount = asset.quantity * asset.unit_price
+        const rate = rates[asset.currency]
+        const byn = amount * rate.rate / rate.scale
+        if (!last || last.currency !== asset.currency || last.amount !== amount || last.byn !== byn) {
+          insert.run(asset.id, timestamp, amount, asset.currency, byn)
+        }
+      }
+    })()
+  }
+
+  assetHistory(id) {
+    return this.db.prepare('SELECT recorded,amount,currency,byn FROM asset_values WHERE asset_id=? ORDER BY id DESC').all(id)
+  }
+
   recordSnapshot() {
+    this.recordValues()
     const metrics = this.metrics()
     this.db.prepare('INSERT OR REPLACE INTO snapshots VALUES (?,?,?,?,?)').run(today(), metrics.assets, metrics.liabilities, metrics.netWorth, now())
+  }
+
+  goals() {
+    return JSON.parse(this.db.prepare("SELECT value FROM meta WHERE key='goals'").get()?.value || '[]')
+  }
+
+  storeGoals(goals) {
+    if (!Array.isArray(goals) || goals.length > 1000) throw new Error('Проверьте список целей')
+    const exists = this.db.prepare('SELECT 1 FROM assets WHERE id=?')
+    const validated = goals.map(({ name, target, currency, basis, assetId }) => {
+      if (!cleanText(name, 80) || !Number.isFinite(target) || target <= 0 || target > 1e15 ||
+        !currencies.includes(currency) || !['liquid', 'netWorth', 'asset'].includes(basis)) throw new Error('Проверьте параметры цели')
+      const goal = { name: cleanText(name, 80), target, currency, basis }
+      if (basis === 'asset') {
+        // A deleted account leaves an unlinked goal that can be reassigned.
+        if (assetId !== null && (!Number.isSafeInteger(assetId) || !exists.get(assetId))) throw new Error('Счёт не найден')
+        goal.assetId = assetId
+      }
+      return goal
+    })
+    this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES ('goals',?)").run(JSON.stringify(validated))
+  }
+
+  writeGoals(goals) {
+    this.storeGoals(goals)
+    return this.getState()
   }
 
   getState() {
     const assets = this.db.prepare('SELECT * FROM assets ORDER BY updated_at DESC, id DESC').all().map(asset => ({ ...asset, value: asset.quantity * asset.unit_price, bynValue: this.convert(asset.quantity * asset.unit_price, asset.currency) }))
     const liabilities = this.db.prepare('SELECT * FROM liabilities ORDER BY balance DESC').all()
     return {
-      assets, liabilities,
+      assets, liabilities, goals: this.goals(),
       history: this.db.prepare('SELECT * FROM snapshots ORDER BY date').all(),
       rates: Object.values(this.rates()),
       cryptoRates: this.db.prepare('SELECT * FROM crypto_rates').all(),
@@ -144,6 +199,33 @@ class PortfolioDatabase {
     return asset
   }
 
+  updateBalances(changes) {
+    if (!Array.isArray(changes) || !changes.length || changes.length > 10000) throw new Error('Некорректный список изменений')
+    const seen = new Set()
+    const find = this.db.prepare('SELECT * FROM assets WHERE id=?')
+    const update = this.db.prepare('UPDATE assets SET quantity=?, unit_price=?, updated_at=? WHERE id=?')
+    this.db.transaction(() => {
+      for (const { id, updatedAt, amount } of changes) {
+        if (!Number.isSafeInteger(id) || seen.has(id) || !Number.isFinite(amount) || amount < 0 || amount > 1e15) throw new Error('Некорректное значение')
+        seen.add(id)
+        const asset = find.get(id)
+        if (!asset || asset.updated_at !== updatedAt) throw new Error('Данные изменились. Откройте список заново.')
+        const units = ['crypto','investment'].includes(asset.category)
+        if (units && !amount) throw new Error('Количество должно быть больше нуля')
+        // Cash and deposits may be stored as units of currency or a single valued account.
+        const cashUnits = ['cash','deposit'].includes(asset.category) && asset.unit_price === 1 && asset.quantity !== 1
+        const quantity = units || (cashUnits && amount > 0) ? amount : cashUnits ? 1 : asset.quantity
+        const price = units ? asset.unit_price : amount / quantity
+        if (!Number.isFinite(price) || !Number.isFinite(quantity * price)) throw new Error('Некорректное значение')
+        const updated = new Date(Math.max(Date.now(), Date.parse(updatedAt) + 1)).toISOString()
+        update.run(quantity, price, updated, id)
+      }
+      this.db.prepare("UPDATE meta SET value='false' WHERE key='demo_mode'").run()
+      this.recordSnapshot()
+    })()
+    return this.getState()
+  }
+
   saveAsset(input) {
     const asset = this.validateAsset(input)
     if (input.id) {
@@ -156,8 +238,14 @@ class PortfolioDatabase {
   }
 
   deleteAsset(id) {
-    this.db.prepare('DELETE FROM assets WHERE id=?').run(id)
-    this.recordSnapshot()
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM assets WHERE id=?').run(id)
+      const goals = this.goals()
+      if (goals.some(goal => goal.assetId === id)) {
+        this.storeGoals(goals.map(goal => goal.assetId === id ? { ...goal, assetId: null } : goal))
+      }
+      this.recordSnapshot()
+    })()
     return this.getState()
   }
 
@@ -249,7 +337,7 @@ class PortfolioDatabase {
   }
 
   exportData() {
-    return { format: 'capital-backup', version: 1, exportedAt: now(), assets: this.db.prepare('SELECT * FROM assets').all(), liabilities: this.db.prepare('SELECT * FROM liabilities').all(), snapshots: this.db.prepare('SELECT * FROM snapshots').all(), rates: this.db.prepare('SELECT * FROM rates').all(), cryptoRates: this.db.prepare('SELECT * FROM crypto_rates').all() }
+    return { format: 'capital-backup', version: 1, goals: this.goals(), assetValues: this.db.prepare('SELECT * FROM asset_values ORDER BY id').all(), exportedAt: now(), assets: this.db.prepare('SELECT * FROM assets').all(), liabilities: this.db.prepare('SELECT * FROM liabilities').all(), snapshots: this.db.prepare('SELECT * FROM snapshots').all(), rates: this.db.prepare('SELECT * FROM rates').all(), cryptoRates: this.db.prepare('SELECT * FROM crypto_rates').all() }
   }
 
   importData(data) {
@@ -260,7 +348,27 @@ class PortfolioDatabase {
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM assets').run(); this.db.prepare('DELETE FROM liabilities').run(); this.db.prepare('DELETE FROM snapshots').run()
       const asset = this.db.prepare('INSERT INTO assets (name,category,institution,quantity,unit_price,currency,expected_return,source,notes,icon,crypto_id,payout_date,interest_start_date,capitalization,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      assets.forEach(item => asset.run(...Object.values(item), now()))
+      const ids = new Map()
+      assets.forEach((item, index) => {
+        const id = asset.run(...Object.values(item), now()).lastInsertRowid
+        const originalId = data.assets[index].id
+        if (Number.isSafeInteger(originalId)) {
+          if (ids.has(originalId)) throw new Error('Повторяющийся идентификатор актива')
+          ids.set(originalId, id)
+        }
+      })
+      const goals = data.goals ?? []
+      if (!Array.isArray(goals)) throw new Error('Проверьте список целей')
+      this.storeGoals(goals.map(goal => goal.basis === 'asset'
+        ? { ...goal, assetId: ids.get(goal.assetId) ?? null }
+        : goal))
+      const addValue = this.db.prepare('INSERT INTO asset_values (asset_id,recorded,amount,currency,byn) VALUES (?,?,?,?,?)')
+      if (Array.isArray(data.assetValues)) for (const row of data.assetValues) {
+        if (ids.has(row.asset_id) && currencies.includes(row.currency) && Number.isFinite(row.amount) &&
+          Number.isFinite(row.byn) && typeof row.recorded === 'string' && Number.isFinite(Date.parse(row.recorded))) {
+          addValue.run(ids.get(row.asset_id), row.recorded, row.amount, row.currency, row.byn)
+        }
+      }
       this.db.prepare('DELETE FROM rates').run()
       const rate = this.db.prepare('INSERT INTO rates VALUES (?,?,?,?,?)')
       if (Array.isArray(data.rates)) data.rates.slice(0, currencies.length).forEach(item => {

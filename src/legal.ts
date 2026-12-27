@@ -1,3 +1,5 @@
+import { appVersion } from './version'
+
 export interface LegalLink { label: string; href: string }
 export interface LegalSection { title: string; paragraphs?: string[]; items?: string[]; links?: LegalLink[] }
 export interface LegalDocument { id: string; title: string; summary: string; sections: LegalSection[] }
@@ -16,7 +18,7 @@ const ru: LegalContent = {
   title: 'Правовая информация',
   subtitle: 'Условия использования, обработка данных и сторонние сервисы',
   badge: 'Локальное хранение',
-  version: 'Версия приложения 1.0.0',
+  version: `Версия приложения ${appVersion}`,
   updated: 'Редакция от 28 октября 2026 г.',
   documents: [
     {
@@ -58,7 +60,7 @@ const en: LegalContent = {
   title: 'Legal information',
   subtitle: 'Terms of use, data processing and third-party services',
   badge: 'Local storage',
-  version: 'Application version 1.0.0',
+  version: `Application version ${appVersion}`,
   updated: 'Last updated October 28, 2026',
   documents: [
     {
@@ -100,7 +102,7 @@ const be: LegalContent = {
   title: 'Прававая інфармацыя',
   subtitle: 'Умовы выкарыстання, апрацоўка даных і староннія сэрвісы',
   badge: 'Лакальнае захоўванне',
-  version: 'Версія прыладавання 1.0.0',
+  version: `Версія прыладавання ${appVersion}`,
   updated: 'Рэдакцыя ад 28 кастрычніка 2026 г.',
   documents: [
     {

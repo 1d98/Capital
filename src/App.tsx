@@ -1,7 +1,8 @@
+import { appVersion } from './version'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 import { Bell, CalendarDays, ChartNoAxesCombined, ChevronDown, CircleHelp, Database, LayoutDashboard, Menu, Moon, Search, Settings, Sun, TrendingUp, WalletCards, X } from 'lucide-react'
+import { Toast } from './components/Toast'
 import { Modal } from './components/UI'
 import { AssetForm } from './components/Forms'
 import { useSettings } from './useSettings'
@@ -13,6 +14,8 @@ import './themes.css'
 import './settings.css'
 import './calendar.css'
 import './production.css'
+import './balances.css'
+import './select.css'
 
 const loadDashboard = () => import('./pages/Dashboard')
 const loadPortfolio = () => import('./pages/Portfolio')
@@ -44,7 +47,7 @@ function Logo() {
 export default function App() {
   const { t } = useTranslation()
   const settings = useSettings()
-  const { state, loading, error, clearError, rateNotice, clearRateNotice, reload } = usePortfolio()
+  const { state, loading, error, notice, dismiss, reload } = usePortfolio()
   const [page, setPage] = useState<Page>('overview')
   const [assetForm, setAssetForm] = useState(false)
   const [help, setHelp] = useState(false)
@@ -55,15 +58,15 @@ export default function App() {
   const [assetQuery, setAssetQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
-  const navigate = (next: Page) => { setPage(next); setMobileMenu(false); setSearchOpen(false); setQuery(''); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+  const navigate = (next: Page) => { setPage(next); setMobileMenu(false); setSearchOpen(false); setQuery(''); window.scrollTo({ top: 0, behavior: 'instant' }) }
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); searchRef.current?.focus(); setSearchOpen(true) }
-      if (event.key === 'Escape') { setSearchOpen(false); setNotifications(false); clearRateNotice(); setAssetForm(false); setHelp(false) }
+      if (event.key === 'Escape') { setSearchOpen(false); setNotifications(false); dismiss(); setAssetForm(false); setHelp(false) }
     }
     window.addEventListener('keydown', listener)
     return () => window.removeEventListener('keydown', listener)
-  }, [clearRateNotice])
+  }, [dismiss])
   useEffect(() => {
     if (loading) return
     const timer = window.setTimeout(() => {
@@ -94,22 +97,27 @@ export default function App() {
   return <div className="app-shell">
     <aside className={`sidebar ${mobileMenu ? 'mobile-open' : ''}`}>
       <div className="sidebar-top"><Logo /><button className="mobile-close" onClick={() => setMobileMenu(false)} aria-label={t('common.close')}><X size={20} /></button></div>
-      <nav className="main-nav"><span className="nav-caption">{t('nav.capital')}</span>{navigation.map(item => <button key={item.id} className={page === item.id ? 'active' : ''} onClick={() => navigate(item.id)}><item.icon size={19} strokeWidth={1.7} /><span>{t(item.label)}</span>{(item.id === 'assets' || item.id === 'liabilities') && <small>{item.id === 'assets' ? state?.assets.length || 0 : state?.liabilities.length || 0}</small>}</button>)}<span className="nav-caption second">{t('nav.system')}</span><button className={page === 'data' ? 'active' : ''} onClick={() => navigate('data')}><Database size={19} strokeWidth={1.7} /><span>{t('nav.data')}</span></button><button className={page === 'settings' ? 'active' : ''} onClick={() => navigate('settings')}><Settings size={19} strokeWidth={1.7} /><span>{t('nav.settings')}</span></button></nav>
+      <nav className="main-nav"><span className="nav-caption">{t('nav.capital')}</span>{navigation.map(item => <button key={item.id} aria-current={page === item.id ? 'page' : undefined} aria-label={t(item.label)} className={page === item.id ? 'active' : ''} onClick={() => navigate(item.id)}><item.icon size={19} strokeWidth={1.7} /><span>{t(item.label)}</span>{(item.id === 'assets' || item.id === 'liabilities') && <small>{item.id === 'assets' ? state?.assets.length || 0 : state?.liabilities.length || 0}</small>}</button>)}<span className="nav-caption second">{t('nav.system')}</span><button className={page === 'data' ? 'active' : ''} onClick={() => navigate('data')}><Database size={19} strokeWidth={1.7} /><span>{t('nav.data')}</span></button><button className={page === 'settings' ? 'active' : ''} onClick={() => navigate('settings')}><Settings size={19} strokeWidth={1.7} /><span>{t('nav.settings')}</span></button></nav>
       <div className="sidebar-spacer" />
-      <div className="sidebar-help"><div className="help-icon"><CircleHelp size={20} /></div><strong>{t('nav.help')}</strong><p>{t('nav.helpText')}</p><button onClick={() => setHelp(true)}>{t('nav.guide')} <span>↗</span></button></div>
-      <button className="sidebar-profile" onClick={() => navigate('settings')}><div className="avatar">{initials}</div><div><strong>{settings.name}</strong><span>{t('nav.personal')}</span></div><ChevronDown size={15} /></button>
-      <div className="sidebar-version">Capital · v1.0</div>
+      <div className="sidebar-help">
+        <button onClick={() => setHelp(true)}><CircleHelp size={18} />{t('nav.guide')}</button>
+      </div>
+      <button className="sidebar-profile" title={settings.name} onClick={() => navigate('settings')}><div className="avatar">{initials}</div><div><strong>{settings.name}</strong><span>{t('nav.personal')}</span></div><ChevronDown size={15} /></button>
+      <div className="sidebar-version">Capital · v{appVersion}</div>
     </aside>
     {mobileMenu && <div className="sidebar-overlay" onClick={() => setMobileMenu(false)} />}
     <main className="main-content">
       <div className="mobile-header"><button className="icon-button" onClick={() => setMobileMenu(true)} aria-label={t('common.openMenu')}><Menu size={21} /></button><span>{t(`nav.${page}`)}</span><button className="icon-button" onClick={settings.toggleTheme} aria-label={t(settings.theme === 'light' ? 'common.enableDark' : 'common.enableLight')}>{settings.theme === 'light' ? <Moon size={19} /> : <Sun size={19} />}</button></div>
       <div className="desktop-topbar"><label className="global-search"><Search size={16} /><input ref={searchRef} value={query} onFocus={() => setSearchOpen(true)} onChange={event => { setQuery(event.target.value); setSearchOpen(true) }} placeholder={t('common.search')} /><kbd>⌘ K</kbd>{searchOpen && <div className="search-results">{filteredSearchItems.slice(0, 7).map(item => <button key={`${item.page}-${item.name}-${item.filter || ''}`} onClick={() => chooseSearchResult(item)}>{item.name}<span>{t(`nav.${item.page}`)}</span></button>)}{!filteredSearchItems.length && <p>{t('fields.noResults')}</p>}<button className="search-close" onClick={() => setSearchOpen(false)}>{t('common.close')}</button></div>}</label><div><button className="theme-toggle" onClick={settings.toggleTheme}>{settings.theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}<span>{t(settings.theme === 'light' ? 'common.dark' : 'common.light')}</span></button><button className="icon-button" onClick={() => setHelp(true)} aria-label={t('common.help')}><CircleHelp size={18} /></button><button className="icon-button notification" onClick={() => setNotifications(!notifications)} aria-label={t('common.notifications')}><Bell size={18} />{settings.paymentNotifications && <i />}</button></div></div>
       {notifications && <div className="notifications-panel panel"><h3>{t('fields.nextPayments')}</h3>{state?.liabilities.filter(item => item.balance > 0).map(item => <button key={item.id} onClick={() => { navigate('liabilities'); setNotifications(false) }}><strong>{item.name}</strong><span>{item.next_payment_date} · {money(item.monthly_payment)} {currency()}</span></button>)}{!state?.liabilities.some(item => item.balance > 0) && <p>{t('fields.noPayments')}</p>}</div>}
-      {settings.rateNotifications && rateNotice && <div className="error-banner action-message" role="status">{t('data.refreshed')}<button onClick={clearRateNotice} aria-label={t('common.close')}>×</button></div>}
-      {error && <div className="error-banner">{error}<button onClick={clearError} aria-label={t('common.close')}>×</button></div>}
-      <AnimatePresence mode="wait"><motion.div key={page} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -3 }} transition={{ duration: 0.18 }} className="page-content">
+      {notice && (!notice.background || settings.rateNotifications) && <Toast notice={notice} onClose={dismiss} />}
+      <div key={page} className="page-content">
         <Suspense fallback={<div className="empty-state panel"><div className="loading-spinner" /></div>}>
-          {page === 'overview' && <Dashboard onNavigate={navigate} onAdd={() => setAssetForm(true)} />}
+          {page === 'overview' && <Dashboard onAssets={(category = 'all') => {
+            setAssetFilter(category)
+            setAssetQuery('')
+            navigate('assets')
+          }} onNavigate={navigate} onAdd={() => setAssetForm(true)} />}
           {page === 'assets' && <AssetsPage filter={assetFilter} query={assetQuery} onFilterChange={setAssetFilter} onQueryChange={setAssetQuery} />}
           {page === 'liabilities' && <LiabilitiesPage />}
           {page === 'calendar' && <CalendarPage onNavigate={navigate} />}
@@ -117,10 +125,10 @@ export default function App() {
           {page === 'data' && <DataPage />}
           {page === 'settings' && <SettingsPage />}
         </Suspense>
-      </motion.div></AnimatePresence>
+      </div>
       <footer className="app-footer"><span>{t('footer.motto')}</span><span>{currency()}</span></footer>
     </main>
-    <AnimatePresence>{assetForm && <AssetForm onClose={() => setAssetForm(false)} />}</AnimatePresence>
-    <AnimatePresence>{help && <Modal title={t('fields.guideTitle')} subtitle={t('brand.tagline')} onClose={() => setHelp(false)}><p className="guide-text">{t('fields.guideText')}</p><button className="primary-button full-width" onClick={() => setHelp(false)}>{t('common.close')}</button></Modal>}</AnimatePresence>
+    {assetForm && <AssetForm onClose={() => setAssetForm(false)} />}
+    {help && <Modal title={t('fields.guideTitle')} subtitle={t('brand.tagline')} onClose={() => setHelp(false)}><p className="guide-text">{t('fields.guideText')}</p><button className="primary-button full-width" onClick={() => setHelp(false)}>{t('common.close')}</button></Modal>}
   </div>
 }

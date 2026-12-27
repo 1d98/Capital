@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { PortfolioContext } from './portfolio-context'
+import { useTranslation } from 'react-i18next'
+import { PortfolioContext, type Notice } from './portfolio-context'
 import type { AssetInput, LiabilityInput, PortfolioState } from './types'
 import { useSettings } from './useSettings'
 import { configureDisplayCurrency } from './utils'
@@ -10,7 +11,9 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   configureDisplayCurrency(baseCurrency, state?.rates || [])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [rateNotice, setRateNotice] = useState(false)
+  const { t } = useTranslation()
+  const [notice, notify] = useState<Notice | null>(null)
+  const dismiss = useCallback(() => notify(null), [])
 
   const reload = useCallback(async () => {
     setError('')
@@ -28,13 +31,18 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   }, [reload])
   useEffect(() => window.capital?.onUpdated(next => {
     setState(next)
-    if (rateNotifications && next.rateStatus === 'online' && next.lastSync) setRateNotice(true)
-  }), [rateNotifications])
+    if (rateNotifications && next.rateStatus === 'online' && next.lastSync) {
+      notify(current => current ?? { kind: 'success', message: t('data.refreshed'), background: true })
+    }
+  }), [rateNotifications, t])
 
   const run = async <T,>(operation: () => Promise<T>): Promise<T> => {
-    setError('')
+    dismiss()
     try { return await operation() }
-    catch (reason) { const message = reason instanceof Error ? reason.message : String(reason); setError(message); throw reason }
+    catch (reason) {
+      notify({ kind: 'error', message: reason instanceof Error ? reason.message : String(reason) })
+      throw reason
+    }
   }
   const update = (operation: () => Promise<PortfolioState>) => run(async () => {
     const next = await operation()
@@ -43,13 +51,15 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   })
 
   return <PortfolioContext.Provider value={{
-    hiddenBalances, state, loading, error, clearError: () => setError(''), rateNotice, clearRateNotice: () => setRateNotice(false), reload,
+    hiddenBalances, state, loading, error, notice, notify, dismiss, reload,
     saveAsset: (asset: AssetInput) => update(() => window.capital.saveAsset(asset)),
+    updateBalances: changes => update(() => window.capital.updateBalances(changes)),
+    saveGoals: goals => update(() => window.capital.saveGoals(goals)),
     deleteAsset: id => update(() => window.capital.deleteAsset(id)),
     saveLiability: (item: LiabilityInput) => update(() => window.capital.saveLiability(item)),
     deleteLiability: id => update(() => window.capital.deleteLiability(id)),
     payLiability: (id, amount) => update(() => window.capital.payLiability(id, { amount })),
-    refreshRates: () => { setRateNotice(false); return update(() => window.capital.refreshRates()) },
+    refreshRates: () => update(() => window.capital.refreshRates()),
     setExternalRequests: enabled => update(() => window.capital.setExternalRequests(enabled)),
     exportJson: () => run(() => window.capital.exportJson()),
     importJson: () => run(async () => { const result = await window.capital.importJson(); if (result.state) setState(result.state); return result }),

@@ -1,0 +1,63 @@
+/* Keep the native select's keyboard navigation and form validation. */
+body :is(.base-currency-field, .form-field, .goal-form) select {
+  cursor: pointer;
+  padding-inline: 12px;
+  min-width: 0;
+  text-overflow: ellipsis;
+  font-weight: 500;
+  border-radius: 6px;
+}
+.base-currency-field select { height: 36px; font-size: 13px; }
+body select:enabled:hover { border-color: var(--muted); }
+body select:focus-visible, body select:open {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+select:disabled { cursor: default; opacity: .6; }
+
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select {
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+  }
+  select::picker-icon {
+    content: '';
+    width: 7px;
+    height: 7px;
+    margin: -3px 3px 0 auto;
+    flex: none;
+    border: solid var(--muted);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+  select:open::picker-icon { transform: rotate(225deg); margin-top: 3px; }
+  select::picker(select) {
+    margin-block: 5px;
+    min-width: anchor-size(width);
+    max-width: min(460px, calc(100vw - 24px));
+    max-height: min(320px, 45vh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 4px;
+    background: var(--paper);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 6px 20px #0002;
+    font: 13px/1.4 var(--ui-font);
+  }
+  select option {
+    padding: 8px 9px;
+    gap: 12px;
+    min-height: 34px;
+    border-radius: 5px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  select option:checked { font-weight: 600; color: var(--accent); }
+  select option:is(:hover, :focus-visible) { background: var(--paper-soft); outline: none; }
+  select option::checkmark { order: 1; margin-left: auto; color: var(--accent); }
+}

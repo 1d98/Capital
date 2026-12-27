@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calendarEventsForMonth } from '../src/calendar'
+import { calendarEventsForMonth, estimatedInterest } from '../src/calendar'
 import type { Asset, Liability } from '../src/types'
 
 const asset = (overrides: Partial<Asset>): Asset => ({ id: 1, name: 'Вклад', category: 'deposit', institution: '', quantity: 1, unit_price: 1000, currency: 'BYN', expected_return: 5, source: 'manual', notes: '', icon: 'bank', crypto_id: '', payout_date: '', interest_start_date: '', capitalization: 0, updated_at: '', value: 1000, bynValue: 1000, ...overrides })
@@ -41,4 +41,11 @@ describe('calendar events', () => {
   it('ignores assets without a maturity and repaid liabilities', () => {
     expect(calendarEventsForMonth([asset({})], [liability({ balance: 0 })], 2026, 10)).toEqual([])
   })
+})
+
+it('estimates interest in the deposit currency up to today or maturity', () => {
+  const deposit = asset({ bynValue: 3000, value: 1000, interest_start_date: '2026-01-01', payout_date: '2026-03-01', expected_return: 12 })
+  expect(estimatedInterest(deposit, '2026-01-11')).toBeCloseTo(1000 * .12 * 10 / 365)
+  expect(estimatedInterest(deposit, '2026-04-01')).toBeCloseTo(1000 * .12 * 59 / 365)
+  expect(estimatedInterest({ ...deposit, capitalization: 1 }, '2026-04-01')).toBeCloseTo(1000 * (1 + .12 * 31 / 365) * (1 + .12 * 28 / 365) - 1000)
 })

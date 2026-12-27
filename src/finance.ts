@@ -17,3 +17,15 @@ export function historyForPeriod<T extends { date: string }>(history: T[], month
     return timestamp >= cutoff.getTime() && timestamp <= end.getTime()
   })
 }
+
+// Attribute the currency effect to the opening balance at the two observed rates.
+// The remainder includes both price changes and transactions.
+export function valueBreakdown(values: import('./types').AssetValue[]) {
+  const end = values[0]
+  const start = values.at(-1)
+  if (values.length < 2 || !start) return null
+  const change = end.byn - start.byn
+  if (start.currency !== end.currency || !end.amount || !start.amount) return { change }
+  const fx = start.amount * (end.byn / end.amount) - start.byn
+  return { change, fx, other: change - fx }
+}

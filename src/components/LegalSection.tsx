@@ -1,4 +1,4 @@
-import { BadgeInfo, Blocks, ChevronDown, Scale, ScrollText, ShieldCheck } from 'lucide-react'
+import { BadgeInfo, Blocks, ChevronDown, ScrollText, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getLegalContent } from '../legal'
 import { SectionTitle } from './UI'
@@ -9,8 +9,8 @@ export function LegalSection() {
   const { i18n } = useTranslation()
   const content = getLegalContent(i18n.language)
 
-  return <section className="panel legal-section">
-    <SectionTitle title={content.title} subtitle={content.subtitle} action={<div className="settings-section-icon"><Scale size={20} /></div>} />
+  return <section className="legal-section">
+    <SectionTitle title={content.title} subtitle={content.subtitle} />
     <div className="legal-meta"><span><ShieldCheck size={14} />{content.badge}</span><span>{content.version}</span><span>{content.updated}</span></div>
     <div className="legal-documents">
       {content.documents.map((document, index) => {

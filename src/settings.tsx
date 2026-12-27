@@ -18,7 +18,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#111217' : '#f5f6fa')
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#151618' : '#ffffff')
     localStorage.setItem('capital-theme', theme)
   }, [theme])
   useEffect(() => { document.documentElement.classList.toggle('compact', compact); localStorage.setItem('capital-compact', String(compact)) }, [compact])

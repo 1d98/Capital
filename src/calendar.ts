@@ -60,3 +60,12 @@ export function calendarEventsForMonth(assets: Asset[], liabilities: Liability[]
   }))
   return [...assetEvents, ...liabilityEvents].sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind))
 }
+
+// Reuse the calendar's monthly schedule and truncate the last period to the reporting date.
+export function estimatedInterest(asset: Asset, asOf: string) {
+  if (asset.category !== 'deposit' || !asset.interest_start_date || asset.expected_return <= 0) return null
+  const end = asset.payout_date && asset.payout_date < asOf ? asset.payout_date : asOf
+  if (end <= asset.interest_start_date) return 0
+  const payments = depositEvents({ ...asset, bynValue: asset.value, payout_date: end })
+  return payments.reduce((sum, item) => sum + item.amount, 0) - asset.value
+}

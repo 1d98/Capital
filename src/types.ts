@@ -60,7 +60,12 @@ export interface Rate { code: Currency; rate: number; scale: number; rate_date: 
 export interface CryptoRate { id: string; price_usd: number; updated_at: string }
 export interface Snapshot { date: string; assets: number; liabilities: number; net_worth: number; created_at: string }
 export interface Metrics { assets: number; liabilities: number; netWorth: number; liquid: number; foreignShare: number; debtShare: number }
+export type Goal = { name: string; target: number; currency: Currency } & (
+  | { basis: 'netWorth' | 'liquid' }
+  | { basis: 'asset'; assetId: number | null }
+)
 export interface PortfolioState {
+  goals: Goal[]
   assets: Asset[]
   liabilities: Liability[]
   history: Snapshot[]
@@ -76,9 +81,16 @@ export interface PortfolioState {
 }
 
 export interface FileResult { canceled: boolean; path?: string; backup?: string; state?: PortfolioState }
+export interface AssetValue { recorded: string; amount: number; currency: Currency; byn: number }
+export interface BalanceChange { id: number; updatedAt: string; amount: number }
 export interface CapitalApi {
   getState(): Promise<PortfolioState>
   saveAsset(asset: AssetInput): Promise<PortfolioState>
+  canScan: boolean
+  scan(): Promise<string[] | null>
+  updateBalances(changes: BalanceChange[]): Promise<PortfolioState>
+  assetHistory(id: number): Promise<AssetValue[]>
+  saveGoals(goals: Goal[]): Promise<PortfolioState>
   deleteAsset(id: number): Promise<PortfolioState>
   saveLiability(liability: LiabilityInput): Promise<PortfolioState>
   deleteLiability(id: number): Promise<PortfolioState>

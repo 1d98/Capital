@@ -94,3 +94,68 @@ describe('portfolio database', () => {
     expect(() => db.saveAsset({ name: 'Bad', category: 'unknown', quantity: 1, unitPrice: 1, currency: 'BYN' })).toThrow()
   })
 })
+
+describe('balance updates and asset values', () => {
+  it('updates totals and units together, preserves sources and restores the per-asset history', () => {
+    const state = db.getState()
+    const deposit = state.assets.find((a: {currency: string}) => a.currency === 'USD')
+    const bond = state.assets.find((a: {category: string}) => a.category === 'investment')
+    const changes = [
+      { id: deposit.id, updatedAt: deposit.updated_at, amount: 0 },
+      { id: bond.id, updatedAt: bond.updated_at, amount: 2 },
+    ]
+    const saved = db.updateBalances(changes)
+    expect(saved.metrics.assets).toBeCloseTo(state.metrics.assets - deposit.bynValue + bond.bynValue)
+    expect(saved.history.at(-1).assets).toBeCloseTo(saved.metrics.assets)
+    expect(db.assetHistory(deposit.id).map((a: {amount: number}) => a.amount)).toEqual([0, deposit.value])
+    const restored = db.importData(db.exportData())
+    const restoredBond = restored.assets.find((a: {category: string}) => a.category === 'investment')
+    expect(restoredBond.unit_price).toBe(bond.unit_price)
+    expect(db.assetHistory(restoredBond.id)).toHaveLength(2)
+    db.deleteAsset(restoredBond.id)
+    expect(db.assetHistory(restoredBond.id)).toEqual([])
+  })
+
+  it('rolls back the entire batch for stale, invalid or duplicated entries', () => {
+    const [a,b] = db.getState().assets
+    const first = { id: a.id, updatedAt: a.updated_at, amount: 300 }
+    const second = { id: b.id, updatedAt: b.updated_at, amount: 200 }
+    for (const bad of [first, { ...second, amount: -1 }, { ...second, updatedAt: 'stale' }, { ...second, amount: NaN }]) {
+      expect(() => db.updateBalances([first, bad])).toThrow()
+      expect(db.assetHistory(a.id)).toHaveLength(1)
+      expect(db.getState().assets[0].value).toBe(a.value)
+    }
+  })
+})
+
+it('includes goals in backups, rejects invalid targets and resets goals', () => {
+  const goals = [{ name: 'Резерв', basis: 'liquid', target: 2000, currency: 'USD' }]
+  db.writeGoals(goals)
+  const backup = db.exportData()
+  expect(db.reset(false).goals).toEqual([])
+  expect(db.importData(backup).goals).toEqual(goals)
+  expect(() => db.writeGoals([{ ...goals[0], target: -1 }])).toThrow()
+  expect(db.getState().goals).toEqual(goals)
+})
+
+it('preserves the nominal price of a deposit stored as currency units', () => {
+  const deposit = db.getState().assets.find((a: {currency: string}) => a.currency === 'USD')
+  const change = { id: deposit.id, updatedAt: deposit.updated_at, amount: 19000 }
+  const state = db.updateBalances([change])
+  expect(state.assets.find((a: {id: number}) => a.id === deposit.id)).toMatchObject({ quantity: 19000, unit_price: 1 })
+  expect(() => db.updateBalances([change])).toThrow()
+})
+
+it('keeps an account goal attached through import and leaves it unlinked after deletion', () => {
+  const account = db.getState().assets[0]
+  const goal = { name: 'Резерв', basis: 'asset', assetId: account.id, currency: 'USD', target: 2000.25 }
+  db.writeGoals([goal])
+  const restored = db.importData(db.exportData())
+  const id = restored.goals[0].assetId
+  expect(id).not.toBe(account.id)
+  expect(restored.assets.find((item: {id: number}) => item.id === id).name).toBe(account.name)
+  expect(() => db.writeGoals([goal])).toThrow()
+  const deleted = db.deleteAsset(id)
+  expect(deleted.goals).toEqual([{ ...goal, assetId: null }])
+  expect(db.importData(db.exportData()).goals).toEqual(deleted.goals)
+})

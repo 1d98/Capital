@@ -1,3 +1,6 @@
+const { promisify } = require('node:util')
+const execFile = promisify(require('node:child_process').execFile)
+const { amounts } = require('./amounts.cjs')
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
@@ -25,6 +28,30 @@ function registerHandlers() {
     const rateError = await database.refreshCryptoRates()
     return { ...database.getState(), rateStatus: rateError ? 'offline' : 'online', rateError: rateError || undefined }
   })
+  handle('asset:scan', async () => {
+    const vision = process.platform === 'darwin'
+    const extensions = vision ? ['png', 'jpg', 'jpeg', 'heic'] : ['png', 'jpg', 'jpeg']
+    const result = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openFile'], filters: [{ name: 'Screenshot', extensions }],
+    })
+    if (result.canceled || !result.filePaths.length) return null
+    const file = result.filePaths[0]
+    if ((await fs.stat(file)).size > 20 * 1024 * 1024) return []
+    if (vision) {
+      const reader = app.isPackaged ? path.join(process.resourcesPath, 'read-balances') : path.join(__dirname, '../.tmp/read-balances')
+      try {
+        const { stdout } = await execFile(reader, [file], { timeout: 30000 })
+        return amounts(JSON.parse(stdout))
+      } catch {
+        if (path.extname(file).toLowerCase() === '.heic') return []
+      }
+    }
+    const { scanAmounts } = require('./ocr.cjs')
+    return scanAmounts(await fs.readFile(file))
+  })
+  handle('asset:balances', changes => database.updateBalances(changes))
+  handle('asset:history', id => database.assetHistory(id))
+  handle('goals:save', goals => database.writeGoals(goals))
   handle('asset:delete', id => database.deleteAsset(id))
   handle('liability:save', liability => database.saveLiability(liability))
   handle('liability:delete', id => database.deleteLiability(id))
